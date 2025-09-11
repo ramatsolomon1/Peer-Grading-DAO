@@ -10,6 +10,9 @@
 (define-data-var next-assignment-id uint u1)
 (define-data-var grader-fee uint u1000000)
 
+(define-data-var deadline-bonus-rate uint u500000)
+(define-data-var late-penalty-rate uint u250000)
+
 (define-map assignments uint {
   submitter: principal,
   title: (string-ascii 100),
@@ -152,3 +155,76 @@
   (match (map-get? assignments assignment-id)
     assignment (some (get submitter assignment))
     none))
+
+
+(define-map assignment-deadlines uint {
+  grading-deadline: (optional uint),
+  has-deadline: bool
+})
+
+(define-public (submit-assignment-with-deadline 
+  (title (string-ascii 100)) 
+  (content-hash (string-ascii 64)) 
+  (required-grades uint) 
+  (deadline-blocks (optional uint)))
+  (let ((assignment-id (var-get next-assignment-id)))
+    (map-set assignments assignment-id {
+      submitter: tx-sender,
+      title: title,
+      content-hash: content-hash,
+      submission-block: stacks-block-height,
+      required-grades: required-grades,
+      total-score: u0,
+      grade-count: u0,
+      is-finalized: false
+    })
+    (map-set assignment-deadlines assignment-id {
+      grading-deadline: (match deadline-blocks
+        blocks (some (+ stacks-block-height blocks))
+        none),
+      has-deadline: (is-some deadline-blocks)
+    })
+    (var-set next-assignment-id (+ assignment-id u1))
+    (ok assignment-id)))
+
+(define-private (calculate-grader-reward (assignment-id uint))
+  (let (
+    (base-fee (var-get grader-fee))
+    (deadline-info (map-get? assignment-deadlines assignment-id))
+  )
+    (match deadline-info
+      info (if (get has-deadline info)
+        (match (get grading-deadline info)
+          deadline (if (<= stacks-block-height deadline)
+            (+ base-fee (var-get deadline-bonus-rate))
+            (- base-fee (var-get late-penalty-rate)))
+          base-fee)
+        base-fee)
+      base-fee)))
+
+(define-public (set-deadline-bonus (bonus uint))
+  (begin
+    (asserts! (is-eq tx-sender contract-owner) err-owner-only)
+    (var-set deadline-bonus-rate bonus)
+    (ok true)))
+
+(define-public (set-late-penalty (penalty uint))
+  (begin
+    (asserts! (is-eq tx-sender contract-owner) err-owner-only)
+    (var-set late-penalty-rate penalty)
+    (ok true)))
+
+(define-read-only (get-assignment-deadline (assignment-id uint))
+  (map-get? assignment-deadlines assignment-id))
+
+(define-read-only (is-deadline-missed (assignment-id uint))
+  (match (map-get? assignment-deadlines assignment-id)
+    deadline-info (if (get has-deadline deadline-info)
+      (match (get grading-deadline deadline-info)
+        deadline (> stacks-block-height deadline)
+        false)
+      false)
+    false))
+
+(define-read-only (get-grading-reward (assignment-id uint))
+  (calculate-grader-reward assignment-id))
