@@ -5,10 +5,16 @@ authors = []
 telemetry = true
 cache_dir = '.\.cache'
 requirements = []
+[contracts.grade-appeals]
+path = 'contracts/grade-appeals.clar'
+clarity_version = 3
+epoch = 3.1
+
 [contracts.Peer-Grading-DAO]
 path = 'contracts/Peer-Grading-DAO.clar'
 clarity_version = 3
 epoch = 3.1
+depends_on = ["grade-appeals"]
 [repl.analysis]
 passes = ['check_checker']
 
